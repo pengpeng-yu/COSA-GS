@@ -5,7 +5,6 @@ data:
   model_path: null
   images: images
   resolution: -1
-  data_device: cuda
   eval: true
   lod: 0
   white_background: false

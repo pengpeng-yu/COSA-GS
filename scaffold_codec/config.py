@@ -10,7 +10,7 @@ class DataConfig(SimpleConfig):
     model_path: str = "outputs/bicycle_scaffold_codec"
     images: str = "images"
     resolution: int = -1
-    data_device: str = "cpu"
+    data_device: str = "cuda"
     eval: bool = True
     lod: int = 0
     white_background: bool = False

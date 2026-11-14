@@ -109,17 +109,6 @@ def save_json_line(path: Path, metrics: dict):
         file.write(json.dumps(metrics) + "\n")
 
 
-def load_resume(model, checkpoint_path, train_cfg):
-    checkpoint = torch.load(checkpoint_path, map_location=model.anchor.device,
-                            weights_only=False)
-    model.restore_model_state(checkpoint)
-    model.offset_mask_logits.requires_grad_(
-        checkpoint["iteration"] < train_cfg.offset_mask_prune_iterations[-1])
-    model.training_setup(train_cfg)
-    model.optimizer.load_state_dict(checkpoint["optimizer_state"])
-    return int(checkpoint["iteration"])
-
-
 def rate_weight(lambda_rate: float, rd_iteration: int, warmup_steps: int) -> float:
     if warmup_steps == 0:
         return lambda_rate
@@ -144,7 +133,15 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
         initialize_model=False)
     model.distance_scale = scene.cameras_extent
     if cfg.train.resume:
-        start_iteration = load_resume(model, cfg.train.resume, cfg.train)
+        checkpoint = torch.load(cfg.train.resume, map_location=model.anchor.device,
+                                weights_only=False)
+        model.restore_model_state(checkpoint)
+        model.offset_mask_logits.requires_grad_(
+            checkpoint["iteration"] < cfg.train.offset_mask_prune_iterations[-1])
+        model.training_setup(cfg.train)
+        model.optimizer.load_state_dict(checkpoint["optimizer_state"])
+        start_iteration = int(checkpoint["iteration"])
+        del checkpoint
     else:
         model.load_scaffold_model(cfg.data.scaffold_model)
         model.training_setup(cfg.train)

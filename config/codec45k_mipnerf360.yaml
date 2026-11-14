@@ -4,7 +4,6 @@ data:
   model_path: outputs/bicycle_scaffold_codec
   images: images
   resolution: -1
-  data_device: cpu
   eval: true
   lod: 0
   white_background: false

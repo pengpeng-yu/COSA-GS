@@ -1,8 +1,9 @@
 <p align="center">
-  <h1 align="center">COSA-GS: Towards Practical Compression of 3D Gaussian Splatting</h1>
+  <h1 align="center">Towards Practical Compression of 3D Gaussian Splatting</h1>
   <h3 align="center">
     <a href="https://arxiv.org/abs/2609.30245">Paper</a> |
-    <a href="https://github.com/pengpeng-yu/COSA-GS">Code</a>
+    <a href="https://github.com/pengpeng-yu/COSA-GS">Code</a> |
+    <a href="https://pengpeng-yu.github.io/COSA-GS-Player/">WebGPU Player</a>
   </h3>
 </p>
 
@@ -16,6 +17,12 @@ The resulting context model features a simple architecture composed solely of li
 We train COSA-GS using rate-distortion optimization with adaptive Gaussian pruning.
 Further, we develop quantization-aware training and integer inference for the context model to achieve bit-exact consistency of entropy-decoded symbols across platforms.
 Experiments demonstrate that COSA-GS achieves state-of-the-art compression performance while retaining fast and consistent cross-platform decoding, providing a simple yet effective framework for practical 3DGS compression.
+
+## WebGPU Player
+
+Try [COSA-GS Player](https://pengpeng-yu.github.io/COSA-GS-Player/) for decompression
+and interactive rendering of compressed COSA-GS scenes directly in your browser using WebGPU.
+A WebGPU-compatible browser and device are required.
 
 ## Installation
 
@@ -126,7 +133,7 @@ CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.decompress_and_evaluate \
 Both evaluation scripts run one warmup by default (`--warmup 0` disables it).
 The checkpoint evaluation repeats encoding, decoding, and evaluation. Warmup results
 are saved under `warmup_1/`, etc.; the final results are saved directly to `--output`.
-For bitstream-only evaluation, decoded symbols, integer anchor coordinates, and reconstructed attributes are
+For bitstream-only evaluation, decoded symbols and integer anchor coordinates are
 saved as NumPy arrays in each result directory's `cross_platform_check/`.
 
 ## Acknowledgements

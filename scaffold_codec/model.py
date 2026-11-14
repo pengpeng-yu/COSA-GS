@@ -1379,3 +1379,5 @@ class CompressedGaussianModel(nn.Module):
         torch.save(self.mlp_cov.state_dict(), path.with_name(f"{path.stem}_cov_mlp.pt"))
         torch.save(self.mlp_color.state_dict(), path.with_name(f"{path.stem}_color_mlp.pt"))
         torch.save(self.hard_offset_mask.cpu(), path.with_name(f"{path.stem}_mask.pt"))
+        torch.save(torch.tensor(self.distance_scale, dtype=torch.float32, device="cpu"),
+                   path.parent / "distance_scale.pt")

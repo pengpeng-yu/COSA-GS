@@ -57,6 +57,8 @@ def main():
         check_output = output / "cross_platform_check"
         check_output.mkdir(exist_ok=True)
         for name, value in decompressed.items():
+            if name != "anchor_coords" and "_symbols" not in name:
+                continue
             if isinstance(value, torch.Tensor):
                 value = value.detach().cpu().numpy()
             if isinstance(value, np.ndarray):
