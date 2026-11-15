@@ -39,17 +39,20 @@ class CompressedGaussianModel(MainlineCompressedGaussianModel):
 
     def decode_anchor_latent(self, context, streams, gaussian_coder):
         decoded_channels = []
+        latent_symbols = {}
         coding_scale = self.log_anchor_latent_coding_scale.exp() + 1e-8
         for stage, stream in enumerate(streams):
             mean, scale_index = self.predict_anchor_latent_channel(
                 context, decoded_channels, stage)
             entropy_start = time.perf_counter()
-            decoded_channels.append(gaussian_coder.decode(
-                stream, mean, scale_index, coding_scale, mean.shape))
+            latent_channel, symbols = gaussian_coder.decode(
+                stream, mean, scale_index, coding_scale, mean.shape)
+            decoded_channels.append(latent_channel)
+            latent_symbols[f"anchor_latent_symbols_{stage}"] = symbols
             self.codec_times["entropy_decode_seconds"] = (
                 self.codec_times.get("entropy_decode_seconds", 0.0)
                 + time.perf_counter() - entropy_start)
-        return torch.cat(decoded_channels, 1)
+        return torch.cat(decoded_channels, 1), latent_symbols
 
     def fuse_anchor_latent(self, _context, latent):
         latent_context = self.anchor_latent_context(latent)

@@ -222,12 +222,12 @@ class IndexedSymbolCoder:
         scale_index: torch.Tensor,
         coding_scale: torch.Tensor | float,
         shape: torch.Size,
-    ) -> torch.Tensor:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         indices = self.scale_indices(scale_index, shape)
         symbols = torch.empty(indices.size, dtype=torch.int16, pin_memory=mean.is_cuda)
         self.decode_symbols_into(stream, indices, symbols.numpy())
         symbols = symbols.to(mean.device, non_blocking=True).reshape(shape)
-        return torch.broadcast_to(mean, shape) + symbols / coding_scale
+        return torch.broadcast_to(mean, shape) + symbols / coding_scale, symbols
 
 
 class IndexedGaussianCoder(IndexedSymbolCoder):

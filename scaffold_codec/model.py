@@ -450,18 +450,21 @@ class CompressedGaussianModel(nn.Module):
 
     def decode_anchor_latent(self, context, streams, gaussian_coder):
         decoded_channels = []
+        latent_symbols = {}
         coding_scale = self.log_anchor_latent_coding_scale.exp() + 1e-8
         for stage, stream in enumerate(streams):
             mean, scale_index = self.predict_anchor_latent_channel(
                 context, decoded_channels, stage)
             entropy_start = time.perf_counter()
-            decoded_channels.append(gaussian_coder.decode(
+            latent_channel, symbols = gaussian_coder.decode(
                 stream, mean, scale_index, coding_scale,
-                torch.Size((context.shape[0], 1))))
+                torch.Size((context.shape[0], 1)))
+            decoded_channels.append(latent_channel)
+            latent_symbols[f"anchor_latent_symbols_{stage}"] = symbols
             self.codec_times["entropy_decode_seconds"] = (
                 self.codec_times.get("entropy_decode_seconds", 0.0)
                 + time.perf_counter() - entropy_start)
-        return torch.cat(decoded_channels, 1)
+        return torch.cat(decoded_channels, 1), latent_symbols
 
     def fuse_anchor_latent(self, context, latent):
         latent_context = self.anchor_latent_context(latent)
@@ -990,7 +993,7 @@ class CompressedGaussianModel(nn.Module):
             self.anchor_coord_bitstream = geom_stream
             context = self.construct_anchor_geometry_context()
             gaussian_coder = self.gaussian_coder_class(self.cfg.rans_block_count)
-            anchor_latents = self.decode_anchor_latent(
+            anchor_latents, latent_symbols = self.decode_anchor_latent(
                 context, anchor_latent_streams, gaussian_coder)
             self.anchor_latents = nn.Parameter(anchor_latents, requires_grad=False)
             context = self.fuse_anchor_latent(context, anchor_latents)
@@ -1000,7 +1003,7 @@ class CompressedGaussianModel(nn.Module):
             log_position_scaling_mean, position_scaling_scale_index = (
                 self.position_scaling_entropy(context).chunk(2, 1))
             entropy_start = time.perf_counter()
-            log_position_scaling = gaussian_coder.decode(
+            log_position_scaling, position_scaling_symbols = gaussian_coder.decode(
                 position_scaling_stream,
                 log_position_scaling_mean,
                 position_scaling_scale_index,
@@ -1018,21 +1021,21 @@ class CompressedGaussianModel(nn.Module):
                 context, log_position_scaling)
 
             entropy_start = time.perf_counter()
-            mask_symbols = self.decode_offset_mask(offset_mask_stream, offset_mask_cdf, count)
-            mask_symbols = torch.from_numpy(mask_symbols).to(self.anchor.device)
+            mask_symbols = torch.from_numpy(self.decode_offset_mask(offset_mask_stream, offset_mask_cdf, count))
+            mask_values = mask_symbols.to(self.anchor.device)
             shifts = torch.arange(
                 self.cfg.n_offsets - 1, -1, -1,
                 device=self.anchor.device,
             )
-            offset_mask = ((mask_symbols[:, None] >> shifts) & 1).bool()
+            offset_mask = ((mask_values[:, None] >> shifts) & 1).bool()
             self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
-            del mask_symbols, shifts
+            del mask_values, shifts
             active_offset_mask = offset_mask[:, :, None].expand(-1, -1, 3)
 
             offset = torch.zeros_like(offset_mean)
             active_offset_mean = offset_mean[active_offset_mask]
             entropy_start = time.perf_counter()
-            offset[active_offset_mask] = gaussian_coder.decode(
+            offset[active_offset_mask], offset_symbols = gaussian_coder.decode(
                 offset_stream, active_offset_mean,
                 offset_scale_index[active_offset_mask],
                 self.log_offset_coding_scale.exp() + 1e-8,
@@ -1041,7 +1044,7 @@ class CompressedGaussianModel(nn.Module):
             del active_offset_mask, active_offset_mean, offset_mean, offset_scale_index
 
             entropy_start = time.perf_counter()
-            log_gaussian_scaling = gaussian_coder.decode(
+            log_gaussian_scaling, gaussian_scaling_symbols = gaussian_coder.decode(
                 gaussian_scaling_stream,
                 log_gaussian_scaling_mean,
                 gaussian_scaling_scale_index,
@@ -1056,7 +1059,7 @@ class CompressedGaussianModel(nn.Module):
             del context
             feat_coding_scale = self.log_feat_coding_scale.exp() + 1e-8
             entropy_start = time.perf_counter()
-            feat = gaussian_coder.decode(
+            feat, feat_symbols = gaussian_coder.decode(
                 feat_stream, feat_mean, feat_scale_index,
                 feat_coding_scale,
                 torch.Size((count, self.cfg.anchor_feat_channels)),
@@ -1074,11 +1077,17 @@ class CompressedGaussianModel(nn.Module):
             self.anchor_feat = nn.Parameter(feat, requires_grad=False)
 
             self.initialize_anchor_buffers()
-            attrs = self.raw_attrs()
+            result = dict(zip(("anchor_feat", "offset", "log_position_scaling", "log_gaussian_scaling"),
+                              self.raw_attrs()))
+            result["anchor_coords"] = self.anchor_coords
+            result.update(latent_symbols)
+            result.update(position_scaling_symbols=position_scaling_symbols,
+                          offset_mask_symbols=mask_symbols, offset_symbols=offset_symbols,
+                          gaussian_scaling_symbols=gaussian_scaling_symbols, feat_symbols=feat_symbols)
             if self.anchor.is_cuda:
                 torch.cuda.synchronize(device)
             self.codec_times["decompress_seconds"] = time.perf_counter() - decompress_start
-            return attrs
+            return result
 
     # Training
 
