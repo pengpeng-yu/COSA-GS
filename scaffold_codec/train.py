@@ -10,7 +10,8 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from . import CompressedGaussianModel, load_config
+from .config import load_config
+from .model import CompressedGaussianModel
 from .renderer import prefilter_voxel, render
 from scaffold.scene import Scene
 from utils.image_utils import psnr
@@ -34,7 +35,8 @@ def evaluate(
     pipe,
     background,
     lpips_model,
-    max_views: int | None = None,
+    max_views: int | None,
+    psnr_per_channel: bool,
 ):
     was_training = model.training
     coded_parameters = tuple(parameter for _, parameter in model.coded_model_parameters())
@@ -68,8 +70,8 @@ def evaluate(
         target = camera.original_image.to(prediction.device)
         quantized_prediction = (prediction * 255).round() / 255
         l1.append(l1_loss(prediction, target))
-        float_psnr.append(psnr(prediction, target).mean())
-        quantized_psnr.append(psnr(quantized_prediction, target).mean())
+        float_psnr.append(psnr(prediction, target, psnr_per_channel))
+        quantized_psnr.append(psnr(quantized_prediction, target, psnr_per_channel))
         quantized_ssim.append(ssim(quantized_prediction, target))
         quantized_lpips.append(
             lpips_model(quantized_prediction.unsqueeze(0), target.unsqueeze(0)).mean())
@@ -146,7 +148,7 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
         model.load_scaffold_model(cfg.data.scaffold_model)
         model.training_setup(cfg.train)
         start_iteration = 0
-    lpips_model = lpips.LPIPS(net="vgg").cuda().eval()
+    lpips_model = lpips.LPIPS(net=cfg.data.lpips_net).cuda().eval()
     model.train()
     set_seed(cfg.train.seed)
 
@@ -259,14 +261,8 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
         dssim = 1.0 - ssim(prediction, target)
         gaussian_scaling = render_result["scaling"]
         gaussian_scaling_reg = (
-            (
-                gaussian_scaling[:, 0]
-                * gaussian_scaling[:, 1]
-                * gaussian_scaling[:, 2]
-            ).mean()
-            if gaussian_scaling.shape[0]
-            else prediction.new_zeros(())
-        )
+            gaussian_scaling[:, 0] * gaussian_scaling[:, 1] * gaussian_scaling[:, 2]
+        ).mean()
         distortion = (
             (1.0 - cfg.train.lambda_dssim) * l1
             + cfg.train.lambda_dssim * dssim
@@ -276,7 +272,7 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
 
         if should_log:
             with torch.no_grad():
-                train_psnr = psnr(prediction, target).mean().item()
+                train_psnr = psnr(prediction, target, cfg.data.psnr_per_channel).item()
         del attrs, visible_mask, render_result, prediction, target, gaussian_scaling
 
         loss = distortion.detach() + detached_rate_loss
@@ -380,7 +376,7 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
             torch.cuda.empty_cache()
             periodic_test_metrics, _, decoded_model, bitstream = evaluate(
                 model, test_cameras, pipe, background, lpips_model,
-                cfg.train.periodic_test_views)
+                cfg.train.periodic_test_views, psnr_per_channel=cfg.data.psnr_per_channel)
             periodic_test_metrics["iteration"] = iteration
             del decoded_model, bitstream
             torch.cuda.empty_cache()
@@ -402,7 +398,8 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
     final_checkpoint = output / "checkpoints" / "final.pt"
     model.save_checkpoint(final_checkpoint, end_iteration)
     final_metrics, per_view, decoded_model, bitstream = evaluate(
-        model, test_cameras, pipe, background, lpips_model)
+        model, test_cameras, pipe, background, lpips_model,
+        max_views=None, psnr_per_channel=cfg.data.psnr_per_channel)
     if model.train_seconds is not None:
         final_metrics["train_seconds"] = model.train_seconds
     stream_path = output / "scene.bin"
@@ -417,8 +414,10 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config):
     key = f"ours_{end_iteration}"
     results = {
         "PSNR": final_eval["test_psnr"],
+        "psnr_per_channel": cfg.data.psnr_per_channel,
         "SSIM": final_eval["test_ssim"],
         "LPIPS": final_eval["test_lpips"],
+        "lpips_net": cfg.data.lpips_net,
         "L1": final_eval["test_l1"],
         "actual_total_bytes": final_eval["actual_total_bytes"],
         "actual_total_MB": final_eval["actual_total_MB"],

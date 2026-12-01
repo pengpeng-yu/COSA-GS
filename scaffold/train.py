@@ -3,7 +3,6 @@ import logging
 import random
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,7 +20,7 @@ from utils.loss_utils import l1_loss, ssim
 
 
 @torch.no_grad()
-def evaluate(cameras, model, pipe, background, lpips_model):
+def evaluate(cameras, model, pipe, background, lpips_model, psnr_per_channel):
     model.eval()
     float_psnr = []
     quantized_psnr = []
@@ -34,8 +33,8 @@ def evaluate(cameras, model, pipe, background, lpips_model):
                        visible_mask=visible)["render"].clamp(0.0, 1.0)
         target = camera.original_image.to(image.device)
         quantized = (image * 255).round() / 255
-        float_value = psnr(image, target).mean()
-        quantized_value = psnr(quantized, target).mean()
+        float_value = psnr(image, target, psnr_per_channel)
+        quantized_value = psnr(quantized, target, psnr_per_channel)
         ssim_value = ssim(quantized, target)
         lpips_value = lpips_model(quantized.unsqueeze(0), target.unsqueeze(0)).mean()
         float_psnr.append(float_value)
@@ -59,24 +58,8 @@ def evaluate(cameras, model, pipe, background, lpips_model):
 
 def main():
     cfg = load_config(sys.argv[1], sys.argv[2:])
-    scene_name = cfg.data.scene
-    data_root = Path(cfg.data.root)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output = Path(cfg.data.model_path or Path(cfg.data.output_root) / f"{scene_name}_{stamp}")
-    output = output.resolve()
+    output = Path(cfg.data.model_path).resolve()
     output.mkdir(parents=True, exist_ok=True)
-
-    data = SimpleNamespace(
-        source_path=str(data_root / scene_name),
-        model_path=str(output),
-        images=cfg.data.images,
-        resolution=cfg.data.resolution,
-        data_device=cfg.data.data_device,
-        eval=cfg.data.eval,
-        lod=cfg.data.lod,
-        white_background=cfg.data.white_background,
-    )
-    cfg.data.root = str(data_root)
     cfg.data.model_path = str(output)
     (output / "config.yaml").write_text(cfg.to_yaml(), encoding="utf-8")
 
@@ -86,7 +69,7 @@ def main():
         handlers=[logging.FileHandler(output / "train.log"),
                   logging.StreamHandler()],
     )
-    lpips_model = lpips.LPIPS(net="vgg").cuda().eval()
+    lpips_model = lpips.LPIPS(net=cfg.data.lpips_net).cuda().eval()
     random.seed(cfg.train.seed)
     np.random.seed(cfg.train.seed)
     torch.manual_seed(cfg.train.seed)
@@ -107,13 +90,13 @@ def main():
         cfg.model.add_cov_dist,
         cfg.model.add_color_dist,
     )
-    scene = Scene(data, model)
+    scene = Scene(cfg.data, model)
     model.training_setup(cfg.train)
     model.train()
 
     pipe = SimpleNamespace(debug=False, compute_cov3D_python=False)
     background = torch.tensor(
-        [1.0, 1.0, 1.0] if data.white_background else [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0] if cfg.data.white_background else [0.0, 0.0, 0.0],
         device="cuda")
     train_cameras = scene.getTrainCameras()
     test_cameras = scene.getTestCameras()
@@ -152,7 +135,7 @@ def main():
                 final_test_start = time.perf_counter()
             torch.cuda.empty_cache()
             test_metrics, per_view = evaluate(
-                test_cameras, model, pipe, background, lpips_model)
+                test_cameras, model, pipe, background, lpips_model, cfg.data.psnr_per_channel)
             torch.cuda.empty_cache()
             test_metrics.update({
                 "iteration": iteration,
@@ -214,7 +197,9 @@ def main():
         json.dump({key: {
             "SSIM": final_metrics["test_ssim"],
             "PSNR": final_metrics["test_psnr"],
+            "psnr_per_channel": cfg.data.psnr_per_channel,
             "LPIPS": final_metrics["test_lpips"],
+            "lpips_net": cfg.data.lpips_net,
             "anchors": final_metrics["anchors"],
             "train_seconds": train_seconds,
         }}, file, indent=2)

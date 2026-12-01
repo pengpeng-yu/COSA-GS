@@ -8,7 +8,8 @@ import lpips
 import torch
 from torchvision.utils import save_image
 
-from . import CompressedGaussianModel, load_config
+from .config import load_config
+from .model import CompressedGaussianModel
 from .renderer import prefilter_voxel, render
 from scaffold.scene import Scene
 from utils.image_utils import psnr
@@ -20,6 +21,8 @@ def parse_args():
         description="Compress, decompress, and render a checkpoint.")
     parser.add_argument("--config", required=True)
     parser.add_argument("--source-path", help="Override data.source_path in the config.")
+    parser.add_argument("--psnr-per-channel", action=argparse.BooleanOptionalAction)
+    parser.add_argument("--lpips-net", choices=("alex", "vgg"))
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--warmup", type=int, default=1,
@@ -46,11 +49,12 @@ def backup_existing_output(path):
 
 
 @torch.no_grad()
-def evaluate_views(model, attrs, cameras, white_background, output, save_images=False):
+def evaluate_views(model, attrs, cameras, white_background, output, save_images,
+                   psnr_per_channel, lpips_net):
     pipe = SimpleNamespace(debug=False)
     background_color = [1.0, 1.0, 1.0] if white_background else [0.0] * 3
     background = torch.tensor(background_color, device="cuda")
-    lpips_model = lpips.LPIPS(net="vgg").cuda().eval()
+    lpips_model = lpips.LPIPS(net=lpips_net).cuda().eval()
     if save_images:
         (output / "render").mkdir(parents=True, exist_ok=True)
         (output / "target").mkdir(parents=True, exist_ok=True)
@@ -72,7 +76,7 @@ def evaluate_views(model, attrs, cameras, white_background, output, save_images=
             save_image(target, output / "target" / filename)
 
         l1.append(l1_loss(prediction, target))
-        psnr_value = psnr(quantized_prediction, target).mean()
+        psnr_value = psnr(quantized_prediction, target, psnr_per_channel)
         ssim_value = ssim(quantized_prediction, target)
         lpips_value = lpips_model(
             quantized_prediction.unsqueeze(0), target.unsqueeze(0)).mean()
@@ -87,22 +91,26 @@ def evaluate_views(model, attrs, cameras, white_background, output, save_images=
 
     return {
         "PSNR": torch.stack(quantized_psnr).mean().item(),
+        "psnr_per_channel": psnr_per_channel,
         "SSIM": torch.stack(quantized_ssim).mean().item(),
         "LPIPS": torch.stack(quantized_lpips).mean().item(),
+        "lpips_net": lpips_net,
         "L1": torch.stack(l1).mean().item(),
     }, per_view
 
 
 @torch.no_grad()
-def main(model_class=CompressedGaussianModel, config_loader=load_config, args=None):
-    if args is None:
-        args = parse_args()
+def main(model_class, config_loader, args):
     output = Path(args.output)
     if not torch.cuda.is_available():
         raise RuntimeError("The Scaffold rasterizer requires CUDA.")
     cfg = config_loader(args.config)
     if args.source_path is not None:
         cfg.data.source_path = args.source_path
+    if args.psnr_per_channel is not None:
+        cfg.data.psnr_per_channel = args.psnr_per_channel
+    if args.lpips_net is not None:
+        cfg.data.lpips_net = args.lpips_net
     model = model_class(cfg.model).cuda()
     data = SimpleNamespace(**vars(cfg.data))
     data.model_path = args.output
@@ -144,7 +152,8 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config, args=No
         attrs = decompressed_model.raw_attrs()
         metrics, per_view = evaluate_views(
             decompressed_model, attrs, cameras, cfg.data.white_background, output,
-            save_images=args.save_images)
+            save_images=args.save_images,
+            psnr_per_channel=cfg.data.psnr_per_channel, lpips_net=cfg.data.lpips_net)
 
         results = {
             **metrics,
@@ -167,4 +176,4 @@ def main(model_class=CompressedGaussianModel, config_loader=load_config, args=No
 
 
 if __name__ == "__main__":
-    main()
+    main(CompressedGaussianModel, load_config, parse_args())

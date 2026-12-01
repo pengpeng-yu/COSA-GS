@@ -1,6 +1,6 @@
 # include "config/scaffold15k_mipnerf360.yaml"
 data:
-  output_root: outputs/scaffold30k_mipnerf360
+  model_path: outputs/scaffold30k_mipnerf360/bicycle
 
 train:
   iterations: 30000

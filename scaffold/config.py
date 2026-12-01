@@ -1,20 +1,21 @@
 from dataclasses import dataclass, field
+from typing import Literal
 
 from utils.simple_config import SimpleConfig
 
 
 @dataclass
 class DataConfig(SimpleConfig):
-    root: str = "datasets/mipnerf360"
-    scene: str = "bicycle"
-    output_root: str = "outputs/scaffold15k_mipnerf360"
-    model_path: str | None = None
+    source_path: str = "datasets/mipnerf360/bicycle"
+    model_path: str = "outputs/scaffold15k_mipnerf360/bicycle"
     images: str = "images"
     resolution: int = -1
     data_device: str = "cuda"
     eval: bool = True
     lod: int = 0
     white_background: bool = False
+    psnr_per_channel: bool = True
+    lpips_net: Literal["alex", "vgg"] = "vgg"
 
 
 @dataclass

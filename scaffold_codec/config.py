@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Literal
 
 from utils.simple_config import SimpleConfig
 
@@ -14,6 +15,8 @@ class DataConfig(SimpleConfig):
     eval: bool = True
     lod: int = 0
     white_background: bool = False
+    psnr_per_channel: bool = True
+    lpips_net: Literal["alex", "vgg"] = "vgg"
 
 
 @dataclass

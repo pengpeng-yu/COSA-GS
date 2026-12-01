@@ -1,5 +1,5 @@
 from types import UnionType
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import yaml
 
@@ -74,6 +74,8 @@ class SimpleConfig:
 
         origin = get_origin(annotation)
         arguments = get_args(annotation)
+        if origin is Literal:
+            return value in arguments
         if origin in (Union, UnionType):
             return any(cls.type_matches(value, item) for item in arguments)
         if origin in (list, tuple):

@@ -1,8 +1,6 @@
 data:
-  root: datasets/mipnerf360
-  scene: bicycle
-  output_root: outputs/scaffold15k_mipnerf360
-  model_path: null
+  source_path: datasets/mipnerf360/bicycle
+  model_path: outputs/scaffold15k_mipnerf360/bicycle
   images: images
   resolution: -1
   eval: true

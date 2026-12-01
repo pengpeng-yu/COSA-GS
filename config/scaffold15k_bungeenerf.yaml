@@ -1,8 +1,7 @@
 # include "config/scaffold15k_mipnerf360.yaml"
 data:
-  root: datasets/bungeenerf
-  scene: amsterdam
-  output_root: outputs/scaffold15k_bungeenerf
+  source_path: datasets/bungeenerf/amsterdam
+  model_path: outputs/scaffold15k_bungeenerf/amsterdam
   lod: 30
 
 model:

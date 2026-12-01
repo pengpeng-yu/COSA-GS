@@ -87,7 +87,7 @@ First train a Scaffold-GS representation (15K iterations):
 ```bash
 CUDA_VISIBLE_DEVICES=0 python -m scaffold.train \
   config/scaffold15k_mipnerf360.yaml \
-  data.scene=bicycle \
+  data.source_path=datasets/mipnerf360/bicycle \
   data.model_path=outputs/scaffold15k_mipnerf360/bicycle
 ```
 

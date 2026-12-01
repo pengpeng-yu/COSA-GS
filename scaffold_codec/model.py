@@ -308,10 +308,11 @@ class CompressedGaussianModel(nn.Module):
         anchor_coords.sub_(origin)
         order = torch.argsort(morton_encode_magicbits(anchor_coords, inverse=True))
 
-        self.set_anchor(anchor[order])
         self.anchor_coords = anchor_coords[order].contiguous()
         self.origin = origin
         self.coord_shape = anchor_coords.amax(0) + 1
+        anchor = (self.anchor_coords + origin).to(torch.float32)
+        self.set_anchor(anchor * self.anchor_grid_size)
         self.anchor_feat = nn.Parameter(feat[order].contiguous())
         self.offset = nn.Parameter(offset[order].contiguous())
         self.offset_mask_logits = nn.Parameter(
@@ -1327,7 +1328,13 @@ class CompressedGaussianModel(nn.Module):
         device = self.anchor.device
         model_state = checkpoint["model_state"]
         anchor = model_state["anchor"].to(device)
-        self.set_anchor(anchor)
+        self.origin = checkpoint["origin"].to(device)
+        self.coord_shape = checkpoint["coord_shape"].to(device)
+        self.anchor_coords = torch.round(
+            anchor / self.anchor_grid_size).to(torch.int32)
+        self.anchor_coords.sub_(self.origin)
+        anchor = (self.anchor_coords + self.origin).to(torch.float32)
+        self.set_anchor(anchor * self.anchor_grid_size)
 
         hard_offset_mask = model_state.get("hard_offset_mask")
         self.hard_offset_mask = (
@@ -1344,11 +1351,6 @@ class CompressedGaussianModel(nn.Module):
             model_state["log_gaussian_scaling"].to(device))
         self.anchor_latents = nn.Parameter(model_state["anchor_latents"].to(device))
 
-        self.origin = checkpoint["origin"].to(device)
-        self.coord_shape = checkpoint["coord_shape"].to(device)
-        self.anchor_coords = torch.round(
-            self.anchor / self.anchor_grid_size).to(torch.int32)
-        self.anchor_coords.sub_(self.origin)
         for name, parameter in self.coded_model_parameters():
             parameter.copy_(model_state[name].to(device=device, dtype=parameter.dtype))
         self.anchor_coord_bitstream = self.encode_anchor_coord()

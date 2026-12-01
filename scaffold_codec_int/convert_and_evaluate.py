@@ -21,9 +21,9 @@ import torch
 import torch.nn.functional as F
 
 from scaffold_codec.compress_and_evaluate import backup_existing_output, parse_args
+from scaffold_codec.compress_and_evaluate import main as evaluate_main
 from scaffold_codec.model import CompressedGaussianModel as FloatModel
 
-from .compress_and_evaluate import main as evaluate_main
 from .config import load_config
 from .model import CompressedGaussianModel
 from .qat import QATLinear
