@@ -26,8 +26,8 @@ class CompressedGaussianModel(MainlineCompressedGaussianModel):
         self.feat_context_entropy = GlobalPriorEntropy(*self.feat_context_entropy)
 
     @torch.no_grad()
-    def load_scaffold_model(self, path):
-        super().load_scaffold_model(path)
+    def load_scaffold_model(self, checkpoint):
+        super().load_scaffold_model(checkpoint)
         self.anchor_latents = nn.Parameter(
             self.anchor.new_empty((self.anchor.shape[0], 0)),
             requires_grad=False,

@@ -166,8 +166,6 @@ class CompressedGaussianModel(nn.Module):
         self.log_position_scaling = nn.Parameter(torch.empty(0, 1))
         self.log_gaussian_scaling = nn.Parameter(torch.empty(0, 3))
         self.anchor_latents = nn.Parameter(torch.empty(0, cfg.anchor_latent_channels))
-        self.register_buffer("rotation", torch.empty(0, 4), persistent=False)
-        self.register_buffer("opacity", torch.empty(0, 1), persistent=False)
 
         self.register_buffer(
             "coord_shape", torch.empty(0, dtype=torch.int32), persistent=False)
@@ -229,78 +227,36 @@ class CompressedGaussianModel(nn.Module):
             feat_head.bias[feat_channels:].fill_(
                 gaussian_scale_index_for_scale(1.0))
 
-    def prepare_scaffold_position_scaling(
-        self,
-        offset: np.ndarray,
-        log_position_scaling_xyz: np.ndarray,
-    ):
-        log_position_scaling = log_position_scaling_xyz.max(1, keepdims=True)
-        offset *= np.exp(
-            log_position_scaling_xyz[:, None]
-            - log_position_scaling[:, None]
-        )
-        return offset, log_position_scaling
+    def prepare_scaffold_position_scaling(self, offset, log_position_scaling_xyz):
+        log_position_scaling = log_position_scaling_xyz.amax(1, keepdim=True)
+        # Keep the original NumPy exponential so changing the checkpoint format does not change offsets.
+        offset_factor = np.exp((log_position_scaling_xyz - log_position_scaling).cpu().numpy())
+        return offset * torch.from_numpy(offset_factor).to(offset.device)[:, None], log_position_scaling
 
     @torch.no_grad()
-    def load_scaffold_model(self, path: str | Path):
-        path = Path(path)
+    def load_scaffold_model(self, checkpoint):
+        model_state = checkpoint["model_state"]
         if self.cfg.physical_voxel_size == 0:
-            assert (path / "extra_params.pt").is_file(), path / "extra_params.pt"
-            extra_params = torch.load(path / "extra_params.pt", map_location="cpu", weights_only=True)
-            self.physical_voxel_size = extra_params["physical_voxel_size"]
-            self.anchor_grid_size = extra_params["anchor_grid_size"]
-        else:
-            self.physical_voxel_size = self.cfg.physical_voxel_size
-            self.anchor_grid_size = self.cfg.anchor_grid_size
-        vertex = PlyData.read(path / "point_cloud.ply")["vertex"]
-        properties = [prop.name for prop in vertex.properties]
-
-        def columns(prefix):
-            names = sorted(
-                (name for name in properties if name.startswith(prefix)),
-                key=lambda name: int(name.rsplit("_", 1)[1]),
-            )
-            return np.column_stack([vertex[name] for name in names]).astype(
-                np.float32, copy=False)
-
-        anchor = np.column_stack((
-            vertex["x"], vertex["y"], vertex["z"],
-        )).astype(np.float32, copy=False)
-        offset = columns("f_offset_")
-        feat = columns("f_anchor_feat_")
-        log_scaling = columns("scale_")
-
-        expected_offsets = 3 * self.cfg.n_offsets
-        if offset.shape[1] != expected_offsets:
-            raise ValueError(
-                f"Scaffold model has {offset.shape[1] // 3} offsets, "
-                f"expected {self.cfg.n_offsets}.")
-        if feat.shape[1] != self.cfg.anchor_feat_channels:
-            raise ValueError(
-                f"Scaffold model has {feat.shape[1]} feat channels, "
-                f"expected {self.cfg.anchor_feat_channels}.")
-        if log_scaling.shape[1] != 6:
-            raise ValueError("Scaffold model must contain six scaling values.")
-
-        offset = offset.reshape(-1, 3, self.cfg.n_offsets).transpose(0, 2, 1)
-        offset, log_position_scaling = self.prepare_scaffold_position_scaling(
-            offset, log_scaling[:, :3]
-        )
+            self.physical_voxel_size = checkpoint["physical_voxel_size"]
+            self.anchor_grid_size = checkpoint["anchor_grid_size"]
+        elif (self.physical_voxel_size, self.anchor_grid_size) != (
+                checkpoint["physical_voxel_size"], checkpoint["anchor_grid_size"]):
+            raise ValueError("Scaffold and codec grid settings differ")
 
         device = self.anchor.device
-        anchor = torch.from_numpy(anchor).to(device)
-        feat = torch.from_numpy(feat).to(device)
-        offset = torch.from_numpy(offset.copy()).to(device)
-        log_position_scaling = torch.from_numpy(log_position_scaling).to(device)
-        log_gaussian_scaling = torch.from_numpy(log_scaling[:, 3:].copy()).to(device)
-
-        for name, module in (
-            ("opacity", self.mlp_opacity),
-            ("cov", self.mlp_cov),
-            ("color", self.mlp_color),
-        ):
-            source = torch.jit.load(str(path / f"{name}_mlp.pt"), map_location=device)
-            module.load_state_dict(source.state_dict())
+        anchor = model_state["_anchor"].to(device)
+        feat = model_state["_anchor_feat"].to(device)
+        offset = model_state["_offset"]
+        if offset.shape[1:] != (self.cfg.n_offsets, 3):
+            raise ValueError(f"Scaffold model has {offset.shape[1]} offsets, expected {self.cfg.n_offsets}.")
+        if feat.shape[1] != self.cfg.anchor_feat_channels:
+            raise ValueError(f"Scaffold model has {feat.shape[1]} feat channels, expected {self.cfg.anchor_feat_channels}.")
+        log_position_scaling_xyz, log_gaussian_scaling = model_state["_scaling"].split(3, dim=1)
+        offset, log_position_scaling = self.prepare_scaffold_position_scaling(offset, log_position_scaling_xyz)
+        for name in ("mlp_opacity", "mlp_cov", "mlp_color"):
+            module = getattr(self, name)
+            module.load_state_dict({k.removeprefix(name + "."): v for k, v in model_state.items()
+                                    if k.startswith(name + ".")})
 
         anchor_coords = torch.round(
             anchor / self.anchor_grid_size).to(torch.int32)
@@ -314,16 +270,15 @@ class CompressedGaussianModel(nn.Module):
         anchor = (self.anchor_coords + origin).to(torch.float32)
         self.set_anchor(anchor * self.anchor_grid_size)
         self.anchor_feat = nn.Parameter(feat[order].contiguous())
-        self.offset = nn.Parameter(offset[order].contiguous())
+        self.offset = nn.Parameter(offset.to(device)[order].contiguous())
         self.offset_mask_logits = nn.Parameter(
             torch.ones(anchor.shape[0], self.cfg.n_offsets, device=device))
         self.log_position_scaling = nn.Parameter(
-            log_position_scaling[order].contiguous())
+            log_position_scaling.to(device)[order].contiguous())
         self.log_gaussian_scaling = nn.Parameter(
-            log_gaussian_scaling[order].contiguous())
+            log_gaussian_scaling.to(device)[order].contiguous())
 
         self.anchor_coord_bitstream = self.encode_anchor_coord()
-        self.initialize_anchor_buffers()
         self.anchor_latents = nn.Parameter(torch.zeros(
             self.anchor.shape[0], self.cfg.anchor_latent_channels,
             device=device,
@@ -360,13 +315,6 @@ class CompressedGaussianModel(nn.Module):
         if anchor.ndim != 2 or anchor.shape[0] == 0 or anchor.shape[1] != 3:
             raise ValueError(f"Anchors must be nonempty [N, 3], got {anchor.shape}.")
         self.anchor = nn.Parameter(anchor.detach().contiguous(), requires_grad=False)
-
-    def initialize_anchor_buffers(self):
-        count = self.anchor.shape[0]
-        self.rotation = torch.zeros(count, 4, device=self.anchor.device)
-        self.rotation[:, 0] = 1.0
-        self.opacity = torch.logit(
-            torch.full((count, 1), 0.1, device=self.anchor.device))
 
     def offset_mask(self) -> torch.Tensor:
         if self.hard_offset_mask is not None:
@@ -1077,7 +1025,6 @@ class CompressedGaussianModel(nn.Module):
                 log_gaussian_scaling, requires_grad=False)
             self.anchor_feat = nn.Parameter(feat, requires_grad=False)
 
-            self.initialize_anchor_buffers()
             result = dict(zip(("anchor_feat", "offset", "log_position_scaling", "log_gaussian_scaling"),
                               self.raw_attrs()))
             result["anchor_coords"] = self.anchor_coords
@@ -1220,9 +1167,9 @@ class CompressedGaussianModel(nn.Module):
                 if name == "codec" and self.train_cfg.codec_lr_warmup_steps > 0:
                     progress = rd_iteration / self.train_cfg.codec_lr_warmup_steps
                     learning_rate *= min(progress, 1.0)
-                group["lr"] = learning_rate
+                group["lr"] = float(learning_rate)
             elif name in self.lr_schedules:
-                group["lr"] = self.lr_schedules[name](iteration)
+                group["lr"] = float(self.lr_schedules[name](iteration))
 
     @torch.no_grad()
     def apply_offset_mask(
@@ -1259,7 +1206,6 @@ class CompressedGaussianModel(nn.Module):
 
         self.anchor_coords = self.anchor_coords[keep].contiguous()
         self.anchor_coord_bitstream = self.encode_anchor_coord()
-        self.initialize_anchor_buffers()
 
         if preserve_optimizer:
             self.training_setup(self.train_cfg)
@@ -1354,7 +1300,6 @@ class CompressedGaussianModel(nn.Module):
         for name, parameter in self.coded_model_parameters():
             parameter.copy_(model_state[name].to(device=device, dtype=parameter.dtype))
         self.anchor_coord_bitstream = self.encode_anchor_coord()
-        self.initialize_anchor_buffers()
 
     def save_checkpoint(self, path: str | Path, iteration: int):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -1365,24 +1310,19 @@ class CompressedGaussianModel(nn.Module):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         anchor = self.anchor.detach().cpu().numpy()
-        normals = np.zeros_like(anchor)
         offset = self.offset.transpose(1, 2).flatten(1).detach().cpu().numpy()
         feats = self.anchor_feat.detach().cpu().numpy()
-        opacity = self.opacity.detach().cpu().numpy()
         scaling = torch.cat((
             self.log_position_scaling.expand(-1, 3),
             self.log_gaussian_scaling,
         ), 1)
         scaling = scaling.detach().cpu().numpy()
-        rotation = self.rotation.detach().cpu().numpy()
-        columns = anchor, normals, offset, feats, opacity, scaling, rotation
+        columns = anchor, offset, feats, scaling
         values = np.concatenate(columns, axis=1)
-        names = ["x", "y", "z", "nx", "ny", "nz"]
+        names = ["x", "y", "z"]
         names += [f"f_offset_{index}" for index in range(offset.shape[1])]
         names += [f"f_anchor_feat_{index}" for index in range(feats.shape[1])]
-        names += ["opacity"]
         names += [f"scale_{index}" for index in range(scaling.shape[1])]
-        names += [f"rot_{index}" for index in range(rotation.shape[1])]
         elements = np.empty(anchor.shape[0], dtype=[(name, "f4") for name in names])
         elements[:] = list(map(tuple, values))
         PlyData([PlyElement.describe(elements, "vertex")]).write(path)

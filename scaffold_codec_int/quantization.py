@@ -7,7 +7,7 @@ from .int_nn_ops import ONE, WeightRange, IntLinear, IntRequant
 
 
 def round_divide(value, divisor):
-    """Signed nearest rounding, half ties away from zero; positive divisor."""
+    """Round the quotient to the nearest integer, with ties away from zero. The divisor must be positive."""
     assert value.dtype == torch.int64
     assert type(divisor) is int or (isinstance(divisor, torch.Tensor) and divisor.dtype == torch.int64)
     magnitude = value.abs()

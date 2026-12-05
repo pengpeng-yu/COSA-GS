@@ -64,16 +64,16 @@ def convert_checkpoint(checkpoint, model_config):
 def main():
     args = parse_args()
     cfg = load_config(args.config)
-    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    converted = convert_checkpoint(checkpoint, cfg.model)
-    path = Path(args.output) / "checkpoints" / "ptq.pt"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint = torch.load(args.checkpoint_path, map_location="cpu", weights_only=False)
+    checkpoint = convert_checkpoint(checkpoint, cfg.model)
+    checkpoint_path = Path(args.output) / "checkpoints" / "ptq.pt"
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     if not args.overwrite:
-        backup_existing_output(path)
-    torch.save(converted, path)
-    del checkpoint, converted
-    print(f"Saved PTQ checkpoint: {path}", flush=True)
-    args.checkpoint = str(path)
+        backup_existing_output(checkpoint_path)
+    torch.save(checkpoint, checkpoint_path)
+    del checkpoint
+    print(f"Saved PTQ checkpoint: {checkpoint_path}", flush=True)
+    args.checkpoint_path = str(checkpoint_path)
     evaluate_main(CompressedGaussianModel, load_config, args=args)
 
 

@@ -27,12 +27,11 @@ class ModelConfig(SimpleConfig):
     grow_physical_size_factors: list[int] = field(default_factory=lambda: [16, 4, 1])
     grow_grid_size_factors: list[int] = field(default_factory=lambda: [1, 1, 1])
     grow_threshold_factors: list[int] = field(default_factory=lambda: [1, 2, 4])
-    use_feat_bank: bool = False
-    appearance_dim: int = 0
     point_ratio: int = 1
     add_opacity_dist: bool = False
     add_cov_dist: bool = False
     add_color_dist: bool = False
+    initial_opacity: float | None = None
 
 
 @dataclass
@@ -46,18 +45,13 @@ class TrainConfig(SimpleConfig):
     offset_lr_init: float = 0.01
     offset_lr_final: float = 0.001
     feat_lr: float = 0.0075
-    opacity_lr: float = 0.02
     scaling_lr: float = 0.007
-    rotation_lr: float = 0.002
     mlp_opacity_lr_init: float = 0.002
     mlp_opacity_lr_final: float = 0.0002
     mlp_cov_lr_init: float = 0.004
     mlp_cov_lr_final: float = 0.004
     mlp_color_lr_init: float = 0.008
     mlp_color_lr_final: float = 0.00065
-    appearance_lr_init: float = 0.05
-    appearance_lr_final: float = 0.005
-    percent_dense: float = 0.01
     start_stat: int = 500
     update_from: int = 1_500
     update_interval: int = 100
@@ -65,6 +59,9 @@ class TrainConfig(SimpleConfig):
     min_opacity: float = 0.005
     success_threshold: float = 0.8
     densify_grad_threshold: float = 0.0002
+    resume: str | None = None
+    stop_iteration: int | None = None
+    checkpoint_interval: int = 0
     log_interval: int = 500
     test_iterations: list[int] = field(default_factory=lambda: [15_000])
 

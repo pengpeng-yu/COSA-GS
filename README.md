@@ -52,7 +52,7 @@ git clone https://github.com/NVIDIA/cutlass.git /your/path/to/cutlass
 export CUTLASS_HOME=/your/path/to/cutlass
 python scaffold_codec_int/int_nn_ops/setup.py build
 
-# Optional: precompile extensions; otherwise they compile on first import.
+# These extensions build on first import. To precompile them, run:
 python -c "from scaffold_codec import rans_coder"
 python -c "from scaffold_codec import space_filling_curves"
 ```
@@ -97,7 +97,7 @@ Then perform rate-distortion optimization for compression:
 CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.train \
   config/codec30k_mipnerf360.yaml \
   data.source_path=datasets/mipnerf360/bicycle \
-  data.scaffold_model=outputs/scaffold15k_mipnerf360/bicycle/point_cloud/iteration_15000 \
+  data.scaffold_model=outputs/scaffold15k_mipnerf360/bicycle/checkpoints/iteration_15000.pt \
   data.model_path=outputs/mipnerf360_30k_int/bicycle_lmb0.0006 \
   train.lambda_rate=0.0006
 ```
@@ -131,8 +131,9 @@ CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.decompress_and_evaluate \
 ```
 
 Both evaluation scripts run one warmup by default (`--warmup 0` disables it).
-The checkpoint evaluation repeats encoding, decoding, and evaluation. Warmup results
-are saved under `warmup_1/`, etc.; the final results are saved directly to `--output`.
+For checkpoint evaluation, each run encodes the model, decodes the bitstream, and
+evaluates the reconstruction. Warmup runs write to numbered subdirectories such
+as `warmup_1/`. The final run writes directly to `--output`.
 For bitstream-only evaluation, decoded symbols and integer anchor coordinates are
 saved as NumPy arrays in each result directory's `cross_platform_check/`.
 

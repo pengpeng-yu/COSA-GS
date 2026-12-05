@@ -42,13 +42,7 @@ class Scene:
             info.test_cameras, 1.0, args)
         self.cameras_extent = info.nerf_normalization["radius"]
         if initialize_model:
-            model.set_appearance(len(info.train_cameras))
             model.create_from_pcd(info.point_cloud, self.cameras_extent)
-
-    def save(self, iteration, model):
-        path = self.model_path / "point_cloud" / f"iteration_{iteration}"
-        model.save_ply(path / "point_cloud.ply")
-        model.save_mlp_checkpoints(path)
 
     def getTrainCameras(self):
         return self.train_cameras

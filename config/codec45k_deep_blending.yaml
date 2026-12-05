@@ -2,7 +2,7 @@
 
 data:
   source_path: datasets/deep_blending/drjohnson
-  scaffold_model: outputs/scaffold15k_deep_blending/drjohnson/point_cloud/iteration_15000
+  scaffold_model: outputs/scaffold15k_deep_blending/drjohnson/checkpoints/iteration_15000.pt
   model_path: outputs/drjohnson_scaffold_codec
 
 model:

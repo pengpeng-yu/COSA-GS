@@ -15,8 +15,6 @@ model:
   grow_physical_size_factors: [16, 4, 1]
   grow_grid_size_factors: [8, 2, 1]
   grow_threshold_factors: [1, 2, 4]
-  use_feat_bank: false
-  appearance_dim: 0
   point_ratio: 1
   add_opacity_dist: true
   add_cov_dist: true
@@ -32,18 +30,13 @@ train:
   offset_lr_init: 0.01
   offset_lr_final: 0.001
   feat_lr: 0.0075
-  opacity_lr: 0.02
   scaling_lr: 0.007
-  rotation_lr: 0.002
   mlp_opacity_lr_init: 0.002
   mlp_opacity_lr_final: 0.0002
   mlp_cov_lr_init: 0.004
   mlp_cov_lr_final: 0.004
   mlp_color_lr_init: 0.008
   mlp_color_lr_final: 0.00065
-  appearance_lr_init: 0.05
-  appearance_lr_final: 0.005
-  percent_dense: 0.01
   start_stat: 500
   update_from: 1500
   update_interval: 100

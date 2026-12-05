@@ -323,7 +323,6 @@ class CompressedGaussianModel(FloatModel):
         self.anchor_feat = nn.Parameter(anchor_feat, requires_grad=False)
 
         self.offset_mask_logits.requires_grad_(False)
-        self.initialize_anchor_buffers()
         self.eval()
         result = dict(zip(("anchor_feat", "offset", "log_position_scaling", "log_gaussian_scaling"),
                           self.raw_attrs()))

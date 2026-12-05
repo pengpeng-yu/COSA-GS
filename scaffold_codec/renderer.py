@@ -203,10 +203,12 @@ def prefilter_voxel(
             viewpoint_camera, pipe, background, scaling_modifier
         )
     )
+    rotations = model.anchor.new_zeros((len(model.anchor), 4))
+    rotations[:, 0] = 1
     radii = rasterizer.visible_filter(
         means3D=model.anchor,
         scales=model.prefilter_scaling(attrs),
-        rotations=F.normalize(model.rotation, dim=-1),
+        rotations=rotations,
         cov3D_precomp=None,
     )
     return radii > 0

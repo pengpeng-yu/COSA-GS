@@ -2,7 +2,7 @@
 
 data:
   source_path: datasets/bungeenerf/amsterdam
-  scaffold_model: outputs/scaffold15k_bungeenerf/amsterdam/point_cloud/iteration_15000
+  scaffold_model: outputs/scaffold15k_bungeenerf/amsterdam/checkpoints/iteration_15000.pt
   model_path: outputs/amsterdam_scaffold_codec
   lod: 30
 

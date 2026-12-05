@@ -7,7 +7,7 @@ from utils.simple_config import SimpleConfig
 @dataclass
 class DataConfig(SimpleConfig):
     source_path: str = "datasets/mipnerf360/bicycle"
-    scaffold_model: str = "outputs/scaffold15k_mipnerf360/bicycle/point_cloud/iteration_15000"
+    scaffold_model: str = "outputs/scaffold15k_mipnerf360/bicycle/checkpoints/iteration_15000.pt"
     model_path: str = "outputs/bicycle_scaffold_codec"
     images: str = "images"
     resolution: int = -1

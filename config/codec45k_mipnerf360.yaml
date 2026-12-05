@@ -1,6 +1,6 @@
 data:
   source_path: datasets/mipnerf360/bicycle
-  scaffold_model: outputs/scaffold15k_mipnerf360/bicycle/point_cloud/iteration_15000
+  scaffold_model: outputs/scaffold15k_mipnerf360/bicycle/checkpoints/iteration_15000.pt
   model_path: outputs/bicycle_scaffold_codec
   images: images
   resolution: -1

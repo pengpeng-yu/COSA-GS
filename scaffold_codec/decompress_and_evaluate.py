@@ -3,11 +3,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import lpips
 import numpy as np
 import torch
 
 from scaffold.scene import Scene
-from .compress_and_evaluate import backup_existing_output, evaluate_views
+from .compress_and_evaluate import backup_existing_output
+from .evaluation import evaluate_decoded
 from .config import load_config
 from .model import CompressedGaussianModel
 
@@ -43,10 +45,15 @@ def main(model_class, config_loader):
         cfg.data.psnr_per_channel = args.psnr_per_channel
     if args.lpips_net is not None:
         cfg.data.lpips_net = args.lpips_net
+
     bitstream = Path(args.bitstream).read_bytes()
     model = model_class(cfg.model).cuda()
     data = SimpleNamespace(**vars(cfg.data))
     data.model_path = args.output
+
+    pipe = SimpleNamespace(debug=False)
+    background = torch.full((3,), float(cfg.data.white_background), device="cuda")
+    lpips_model = lpips.LPIPS(net=cfg.data.lpips_net).cuda().eval()
 
     for run in range(args.warmup + 1):
         output = Path(args.output)
@@ -69,12 +76,12 @@ def main(model_class, config_loader):
                 value = value.detach().cpu().numpy()
             if isinstance(value, np.ndarray):
                 np.save(check_output / f"{name}.npy", value, allow_pickle=False)
-        metrics, per_view = evaluate_views(
-            model, model.raw_attrs(), cameras, cfg.data.white_background, output,
-            save_images=args.save_images,
-            psnr_per_channel=cfg.data.psnr_per_channel, lpips_net=cfg.data.lpips_net)
+        metrics, per_view = evaluate_decoded(
+            model, cameras, pipe, background, lpips_model,
+            output if args.save_images else None, cfg.data.psnr_per_channel)
         results = {
             **metrics,
+            "lpips_net": cfg.data.lpips_net,
             "actual_total_bytes": len(bitstream),
             "actual_total_MB": len(bitstream) / 1_000_000.0,
             "actual_total_MiB": len(bitstream) / (2 << 19),

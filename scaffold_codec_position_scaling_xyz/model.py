@@ -1,4 +1,3 @@
-import numpy as np
 import torch
 import torch.nn as nn
 
@@ -25,7 +24,7 @@ class CompressedGaussianModel(MainlineCompressedGaussianModel):
 
     def prepare_scaffold_position_scaling(
         self,
-        offset: np.ndarray,
-        log_position_scaling_xyz: np.ndarray,
+        offset: torch.Tensor,
+        log_position_scaling_xyz: torch.Tensor,
     ):
         return offset, log_position_scaling_xyz
