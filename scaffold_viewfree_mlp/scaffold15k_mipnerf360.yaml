@@ -1,0 +1,7 @@
+# include "config/scaffold15k_mipnerf360.yaml"
+
+data:
+  model_path: outputs/scaffold_viewfree_mlp_15k_mipnerf360/bicycle
+
+model:
+  initial_opacity: 0.1

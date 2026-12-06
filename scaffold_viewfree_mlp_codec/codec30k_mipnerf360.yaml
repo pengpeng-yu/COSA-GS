@@ -1,0 +1,8 @@
+# include "config/codec30k_mipnerf360.yaml"
+
+data:
+  scaffold_model: outputs/scaffold_viewfree_mlp_15k_mipnerf360/bicycle/checkpoints/iteration_15000.pt
+  model_path: outputs/scaffold_viewfree_mlp_codec_30k_mipnerf360/bicycle
+
+train:
+  post_prune_attr_lr_final_factor: 0.25
