@@ -31,7 +31,7 @@ class CompressedGaussianModel(MainlineCompressedGaussianModel):
             self.construct_anchor_geometry_context()))
         return context, context.new_zeros(context.shape[0]), ()
 
-    def decode_anchor_latent(self, context, _streams, _gaussian_coder):
+    def decode_anchor_latent(self, context, _bitstreams, _gaussian_coder):
         return context.new_empty((context.shape[0], 0)), {}
 
     def fuse_anchor_latent(self, context, _latent):

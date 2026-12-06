@@ -20,8 +20,10 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from scaffold_codec.compress_and_evaluate import backup_existing_output, parse_args
+from scaffold_codec.compress_and_evaluate import parse_args
 from scaffold_codec.compress_and_evaluate import main as evaluate_main
+from scaffold_codec.evaluation import evaluate_views
+from scaffold_codec.evaluation_cli import backup_existing_output
 from scaffold_codec.model import CompressedGaussianModel as FloatModel
 
 from .config import load_config
@@ -64,7 +66,7 @@ def convert_checkpoint(checkpoint, model_config):
 def main():
     args = parse_args()
     cfg = load_config(args.config)
-    checkpoint = torch.load(args.checkpoint_path, map_location="cpu", weights_only=False)
+    checkpoint = torch.load(args.checkpoint_path, map_location="cpu", weights_only=True)
     checkpoint = convert_checkpoint(checkpoint, cfg.model)
     checkpoint_path = Path(args.output) / "checkpoints" / "ptq.pt"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,7 +76,7 @@ def main():
     del checkpoint
     print(f"Saved PTQ checkpoint: {checkpoint_path}", flush=True)
     args.checkpoint_path = str(checkpoint_path)
-    evaluate_main(CompressedGaussianModel, load_config, args=args)
+    evaluate_main(CompressedGaussianModel, load_config, evaluate_views, args)
 
 
 if __name__ == "__main__":

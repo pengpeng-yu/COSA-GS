@@ -118,15 +118,15 @@ class CompressedGaussianModel(FloatModel):
         coder = IntegerGaussianCoder(self.cfg.rans_block_count)
 
         coord_start = time.perf_counter()
-        geom_stream = self.encode_anchor_coord()
+        anchor_coord_bitstream = self.encode_anchor_coord()
         self.codec_times["anchor_coord_encode_seconds"] = time.perf_counter() - coord_start
         context = self.integer_coord_context(modules, self.anchor_coords)
-        channels, latent_streams = [], []
+        channels, anchor_latent_bitstreams = [], []
         for stage in range(self.cfg.anchor_latent_channels):
             mean, scale_index = self.integer_latent_distribution(modules, context, channels, stage)
             entropy_start = time.perf_counter()
             symbols = quantize_residual(self.anchor_latents[:, stage:stage + 1], mean, steps["anchor_latent"])
-            latent_streams.append(coder.encode(symbols, scale_index))
+            anchor_latent_bitstreams.append(coder.encode(symbols, scale_index))
             self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
             latent = reconstruct_fixed(mean, symbols, *steps["anchor_latent"])
             channels.append(latent)
@@ -135,7 +135,7 @@ class CompressedGaussianModel(FloatModel):
         log_position_scaling_mean, position_scaling_scale_index = modules["position_scaling_entropy"](context).chunk(2, 1)
         entropy_start = time.perf_counter()
         symbols = quantize_residual(self.log_position_scaling, log_position_scaling_mean, steps["position_scaling"])
-        position_scaling_stream = coder.encode(symbols, position_scaling_scale_index)
+        position_scaling_bitstream = coder.encode(symbols, position_scaling_scale_index)
         self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
         log_position_scaling_hat = reconstruct_fixed(log_position_scaling_mean, symbols, *steps["position_scaling"])
         offset_mean, offset_scale_index, log_gaussian_scaling_mean, gaussian_scaling_scale_index = \
@@ -147,24 +147,24 @@ class CompressedGaussianModel(FloatModel):
         mask_symbols = (mask.long() << shifts).sum(1)
         counts = torch.bincount(mask_symbols, minlength=1 << self.cfg.n_offsets).float()
         frequencies = quantize_categorical(counts.clamp_min(1).log()[None])
-        mask_stream, mask_cdf = self.encode_offset_mask(mask_symbols, frequencies)
+        offset_mask_bitstream, mask_cdf = self.encode_offset_mask(mask_symbols, frequencies)
         self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
         active = mask[:, :, None].expand_as(self.offset)
 
         entropy_start = time.perf_counter()
         symbols = quantize_residual(self.offset[active], offset_mean[active], steps["offset"])
-        offset_stream = coder.encode(symbols, offset_scale_index[active])
+        offset_bitstream = coder.encode(symbols, offset_scale_index[active])
         self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
 
         entropy_start = time.perf_counter()
         symbols = quantize_residual(self.log_gaussian_scaling, log_gaussian_scaling_mean, steps["gaussian_scaling"])
-        gaussian_scaling_stream = coder.encode(symbols, gaussian_scaling_scale_index)
+        gaussian_scaling_bitstream = coder.encode(symbols, gaussian_scaling_scale_index)
         self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
 
         feat_mean, feat_scale_index = modules["feat_context_entropy"](context).chunk(2, 1)
         entropy_start = time.perf_counter()
         symbols = quantize_residual(self.anchor_feat, feat_mean, steps["feat"])
-        feat_stream = coder.encode(symbols, feat_scale_index)
+        feat_bitstream = coder.encode(symbols, feat_scale_index)
         self.codec_times["entropy_encode_seconds"] += time.perf_counter() - entropy_start
 
         with io.BytesIO() as writer:
@@ -189,20 +189,23 @@ class CompressedGaussianModel(FloatModel):
 
             writer.write(mask_cdf.numpy().astype("<u2").tobytes())
 
-            for stream in (geom_stream, *latent_streams, mask_stream, position_scaling_stream,
-                           offset_stream, gaussian_scaling_stream, feat_stream):
-                writer.write(len(stream).to_bytes(4, "little"))
-                writer.write(stream)
+            bitstreams = (
+                anchor_coord_bitstream, *anchor_latent_bitstreams, offset_mask_bitstream,
+                position_scaling_bitstream, offset_bitstream, gaussian_scaling_bitstream, feat_bitstream,
+            )
+            for attribute_bitstream in bitstreams:
+                writer.write(len(attribute_bitstream).to_bytes(4, "little"))
+                writer.write(attribute_bitstream)
 
-            encoded = writer.getvalue()
+            bitstream = writer.getvalue()
 
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         self.codec_times["compress_seconds"] = time.perf_counter() - start
-        return encoded
+        return bitstream
 
     @torch.no_grad()
-    def decompress(self, encoded):
+    def decompress(self, bitstream):
         modules = self.make_integer_modules(False)
         device = self.anchor.device
         if device.type == "cuda":
@@ -211,7 +214,7 @@ class CompressedGaussianModel(FloatModel):
         self.codec_times.update(decompress_seconds=0.0, entropy_decode_seconds=0.0,
                                 anchor_coord_decode_seconds=0.0)
 
-        with io.BytesIO(encoded) as reader:
+        with io.BytesIO(bitstream) as reader:
             self.origin = torch.from_numpy(np.frombuffer(reader.read(12), dtype="<i4").copy()).to(device)
             self.coord_shape = torch.from_numpy(np.frombuffer(reader.read(12), dtype="<i4").copy()).to(device)
             if self.cfg.physical_voxel_size == 0:
@@ -235,29 +238,29 @@ class CompressedGaussianModel(FloatModel):
             count = (1 << self.cfg.n_offsets) - 1
             mask_cdf = np.frombuffer(reader.read(count * 2), dtype="<u2")
 
-            streams = [reader.read(int.from_bytes(reader.read(4), "little"))
-                       for _ in range(self.cfg.anchor_latent_channels + 6)]
+            bitstreams = [reader.read(int.from_bytes(reader.read(4), "little"))
+                          for _ in range(self.cfg.anchor_latent_channels + 6)]
             assert not reader.read(1), "Trailing integer scene bytes"
 
         modules.to(device)
         coord_start = time.perf_counter()
-        self.anchor_coords = self.decode_anchor_coord(streams[0])
+        self.anchor_coords = self.decode_anchor_coord(bitstreams[0])
         self.codec_times["anchor_coord_decode_seconds"] = time.perf_counter() - coord_start
-        self.anchor_coord_bitstream = streams[0]
+        self.anchor_coord_bitstream = bitstreams[0]
 
         anchor_latent_end = self.cfg.anchor_latent_channels + 1
-        latent_streams = streams[1:anchor_latent_end]
-        mask_stream, position_scaling_stream, offset_stream, gaussian_scaling_stream, feat_stream = \
-            streams[anchor_latent_end:]
+        anchor_latent_bitstreams = bitstreams[1:anchor_latent_end]
+        (offset_mask_bitstream, position_scaling_bitstream, offset_bitstream,
+         gaussian_scaling_bitstream, feat_bitstream) = bitstreams[anchor_latent_end:]
         coder = IntegerGaussianCoder(self.cfg.rans_block_count)
 
         context = self.integer_coord_context(modules, self.anchor_coords)
         channels = []
         latent_symbols = {}
-        for stage, stream in enumerate(latent_streams):
+        for stage, latent_bitstream in enumerate(anchor_latent_bitstreams):
             mean, scale_index = self.integer_latent_distribution(modules, context, channels, stage)
             entropy_start = time.perf_counter()
-            symbols = coder.decode(stream, scale_index)
+            symbols = coder.decode(latent_bitstream, scale_index)
             latent_symbols[f"anchor_latent_symbols_{stage}"] = symbols
             channels.append(reconstruct_fixed(mean, symbols, *steps["anchor_latent"]))
             self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
@@ -266,7 +269,7 @@ class CompressedGaussianModel(FloatModel):
         context = self.integer_fuse_latent(modules, context, anchor_latents)
         log_position_scaling_mean, position_scaling_scale_index = modules["position_scaling_entropy"](context).chunk(2, 1)
         entropy_start = time.perf_counter()
-        position_scaling_symbols = coder.decode(position_scaling_stream, position_scaling_scale_index)
+        position_scaling_symbols = coder.decode(position_scaling_bitstream, position_scaling_scale_index)
         log_position_scaling = reconstruct_fixed(log_position_scaling_mean, position_scaling_symbols, *steps["position_scaling"])
         self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
 
@@ -274,7 +277,7 @@ class CompressedGaussianModel(FloatModel):
             self.integer_attr_distributions(modules, context, log_position_scaling)
 
         entropy_start = time.perf_counter()
-        mask_symbols = torch.from_numpy(self.decode_offset_mask(mask_stream, mask_cdf, context.shape[0]))
+        mask_symbols = torch.from_numpy(self.decode_offset_mask(offset_mask_bitstream, mask_cdf, context.shape[0]))
         mask_values = mask_symbols.to(device=device, dtype=torch.int64)
         shifts = torch.arange(self.cfg.n_offsets - 1, -1, -1, dtype=torch.int64, device=device)
         mask = ((mask_values[:, None] >> shifts) & 1).bool()
@@ -283,16 +286,16 @@ class CompressedGaussianModel(FloatModel):
         active = mask[:, :, None].expand_as(offset_mean)
         offset_mean = offset_mean[active]
         entropy_start = time.perf_counter()
-        offset_symbols = coder.decode(offset_stream, offset_scale_index[active])
+        offset_symbols = coder.decode(offset_bitstream, offset_scale_index[active])
         self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
 
         entropy_start = time.perf_counter()
-        gaussian_scaling_symbols = coder.decode(gaussian_scaling_stream, gaussian_scaling_scale_index)
+        gaussian_scaling_symbols = coder.decode(gaussian_scaling_bitstream, gaussian_scaling_scale_index)
         self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
 
         feat_mean, feat_scale_index = modules["feat_context_entropy"](context).chunk(2, 1)
         entropy_start = time.perf_counter()
-        feat_symbols = coder.decode(feat_stream, feat_scale_index)
+        feat_symbols = coder.decode(feat_bitstream, feat_scale_index)
         self.codec_times["entropy_decode_seconds"] += time.perf_counter() - entropy_start
 
         self.set_anchor((self.anchor_coords.to(torch.int64) + self.origin.to(torch.int64)).float() * self.anchor_grid_size)

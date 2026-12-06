@@ -65,8 +65,8 @@ class IntegerGaussianCoder(IndexedSymbolCoder):
         assert symbols.dtype == torch.int16 and symbols.shape == index.shape
         return self.encode_symbols(symbols.reshape(-1).cpu().contiguous().numpy(), self.indices(index))
 
-    def decode(self, stream, index):
+    def decode(self, bitstream, index):
         indices = self.indices(index)
         symbols = torch.empty(indices.size, dtype=torch.int16, pin_memory=index.is_cuda)
-        self.decode_symbols_into(stream, indices, symbols.numpy())
+        self.decode_symbols_into(bitstream, indices, symbols.numpy())
         return symbols.to(index.device, non_blocking=True).reshape(index.shape)

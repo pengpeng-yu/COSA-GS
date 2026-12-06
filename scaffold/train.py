@@ -10,52 +10,22 @@ import torch
 from tqdm import tqdm
 
 from .config import load_config
+from .evaluation import evaluate_rendered_views
 from .model import GaussianModel
 from .renderer import prefilter_voxel, render
 from .scene import Scene
 from .train_utils import save_json_line, set_seed
-from utils.image_utils import psnr, psnr_8bit
+from utils.image_utils import psnr_8bit
 from utils.loss_utils import l1_loss, ssim
 
 
 @torch.no_grad()
 def evaluate_views(cameras, model, pipe, background, lpips_model, psnr_per_channel):
-    device = background.device
-    model.eval()
-    l1 = []
-    float_psnr = []
-    quantized_psnr = []
-    quantized_ssim = []
-    quantized_lpips = []
-    per_view = {}
-    for camera in cameras:
+    def render_view(camera):
         visible = prefilter_voxel(camera, model, pipe, background)
-        prediction = render(camera, model, pipe, background,
-                            visible_mask=visible)["render"].clamp(0.0, 1.0)
-        target = camera.original_image.to(device)
-        quantized_prediction = (prediction * 255).round() / 255
-        float_value = psnr(prediction, target, psnr_per_channel)
-        quantized_value = psnr(quantized_prediction, target, psnr_per_channel)
-        ssim_value = ssim(quantized_prediction, target)
-        lpips_value = lpips_model(quantized_prediction.unsqueeze(0), target.unsqueeze(0)).mean()
-        l1.append(l1_loss(prediction, target))
-        float_psnr.append(float_value)
-        quantized_psnr.append(quantized_value)
-        quantized_ssim.append(ssim_value)
-        quantized_lpips.append(lpips_value)
-        per_view[camera.image_name] = {
-            "PSNR": quantized_value.item(),
-            "SSIM": ssim_value.item(),
-            "LPIPS": lpips_value.item(),
-        }
-    return {
-        "PSNR": torch.stack(quantized_psnr).mean().item(),
-        "L1": torch.stack(l1).mean().item(),
-        "PSNR_float": torch.stack(float_psnr).mean().item(),
-        "SSIM": torch.stack(quantized_ssim).mean().item(),
-        "LPIPS": torch.stack(quantized_lpips).mean().item(),
-        "evaluated_test_views": len(cameras),
-    }, per_view
+        return render(camera, model, pipe, background, visible_mask=visible)["render"]
+
+    return evaluate_rendered_views(cameras, render_view, background.device, lpips_model, None, psnr_per_channel)
 
 
 def main():
@@ -180,12 +150,13 @@ def main():
 
         if is_last or iteration in cfg.train.test_iterations:
             torch.cuda.empty_cache()
+            model.eval()
             test_metrics, per_view = evaluate_views(
                 test_cameras, model, pipe, background, lpips_model, cfg.data.psnr_per_channel)
             torch.cuda.empty_cache()
             if not is_last:
                 model.train()
-            test_metrics.update(anchors=model._anchor.shape[0], psnr_per_channel=cfg.data.psnr_per_channel,
+            test_metrics.update(anchors=model._anchor.shape[0], evaluated_test_views=len(test_cameras),
                                 lpips_net=cfg.data.lpips_net)
             save_json_line(metrics_path, {"iteration": iteration, **test_metrics})
 

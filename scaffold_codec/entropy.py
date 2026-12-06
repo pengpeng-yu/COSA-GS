@@ -144,9 +144,9 @@ def encode_block(symbols, indices, tables):
     return encoder.flush()
 
 
-def decode_block(stream, indices, tables, symbols):
+def decode_block(bitstream, indices, tables, symbols):
     decoder = RansDecoder()
-    decoder.set_stream(stream)
+    decoder.set_stream(bitstream)
     decoder.decode_indexed_lookup_into(indices, tables, symbols)
 
 
@@ -163,35 +163,35 @@ class IndexedSymbolCoder:
         blocks = self.block_count
         chunks = [slice(count * i // blocks, count * (i + 1) // blocks) for i in range(blocks)]
         if blocks == 1:
-            streams = [encode_block(symbols, indices, self.tables)]
+            block_bitstreams = [encode_block(symbols, indices, self.tables)]
         else:
             executor = rans_executor(blocks)
             futures = [executor.submit(encode_block, symbols[chunk], indices[chunk], self.tables)
                        for chunk in chunks]
-            streams = [future.result() for future in futures]
-        with io.BytesIO() as bitstream:
-            bitstream.write(blocks.to_bytes(4, "little"))
-            for stream in streams:
-                bitstream.write(len(stream).to_bytes(4, "little"))
-            for stream in streams:
-                bitstream.write(stream)
-            return bitstream.getvalue()
+            block_bitstreams = [future.result() for future in futures]
+        with io.BytesIO() as writer:
+            writer.write(blocks.to_bytes(4, "little"))
+            for block_bitstream in block_bitstreams:
+                writer.write(len(block_bitstream).to_bytes(4, "little"))
+            for block_bitstream in block_bitstreams:
+                writer.write(block_bitstream)
+            return writer.getvalue()
 
-    def decode_symbols_into(self, stream, indices, symbols):
+    def decode_symbols_into(self, bitstream, indices, symbols):
         assert indices.dtype == np.uint16 and symbols.dtype == np.int16
-        with io.BytesIO(stream) as bitstream:
-            blocks = int.from_bytes(bitstream.read(4), "little")
-            lengths = [int.from_bytes(bitstream.read(4), "little") for _ in range(blocks)]
+        with io.BytesIO(bitstream) as reader:
+            blocks = int.from_bytes(reader.read(4), "little")
+            lengths = [int.from_bytes(reader.read(4), "little") for _ in range(blocks)]
             count = indices.size
             futures = []
             for i, length in enumerate(lengths):
                 chunk = slice(count * i // blocks, count * (i + 1) // blocks)
-                coded = bitstream.read(length)
+                block_bitstream = reader.read(length)
                 if blocks == 1 or self.block_count == 1:
-                    decode_block(coded, indices[chunk], self.tables, symbols[chunk])
+                    decode_block(block_bitstream, indices[chunk], self.tables, symbols[chunk])
                 else:
                     futures.append(rans_executor(self.block_count).submit(
-                        decode_block, coded, indices[chunk], self.tables, symbols[chunk]))
+                        decode_block, block_bitstream, indices[chunk], self.tables, symbols[chunk]))
             for future in futures:
                 future.result()
 
@@ -217,7 +217,7 @@ class IndexedSymbolCoder:
 
     def decode(
         self,
-        stream: bytes,
+        bitstream: bytes,
         mean: torch.Tensor,
         scale_index: torch.Tensor,
         coding_scale: torch.Tensor | float,
@@ -225,7 +225,7 @@ class IndexedSymbolCoder:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         indices = self.scale_indices(scale_index, shape)
         symbols = torch.empty(indices.size, dtype=torch.int16, pin_memory=mean.is_cuda)
-        self.decode_symbols_into(stream, indices, symbols.numpy())
+        self.decode_symbols_into(bitstream, indices, symbols.numpy())
         symbols = symbols.to(mean.device, non_blocking=True).reshape(shape)
         return torch.broadcast_to(mean, shape) + symbols / coding_scale, symbols
 

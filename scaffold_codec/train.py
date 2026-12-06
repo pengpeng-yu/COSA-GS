@@ -10,7 +10,7 @@ import torch
 from tqdm import tqdm
 
 from .config import load_config
-from .evaluation import evaluate, evaluate_decoded
+from .evaluation import evaluate, evaluate_views
 from .model import CompressedGaussianModel
 from .renderer import prefilter_voxel, render
 from scaffold.scene import Scene
@@ -28,7 +28,7 @@ def rate_weight(lambda_rate: float, rd_iteration: int, warmup_steps: int) -> flo
     return lambda_rate * min(rd_iteration / warmup_steps, 1.0)
 
 
-def train(cfg, model_class, render_fn, evaluate_decoded_fn):
+def train(cfg, model_class, render_fn, evaluate_views_fn):
     prune_iterations = cfg.train.offset_mask_prune_iterations
     preserve_optimizer_modes = cfg.train.preserve_optimizer_after_mask_pruning
     if len(prune_iterations) != len(preserve_optimizer_modes):
@@ -234,38 +234,34 @@ def train(cfg, model_class, render_fn, evaluate_decoded_fn):
         if (cfg.train.eval_interval > 0 and iteration % cfg.train.eval_interval == 0
                 and iteration < end_iteration):
             torch.cuda.empty_cache()
-            periodic_test_metrics, _, decoded_model, bitstream = evaluate(
-                model, test_cameras, pipe, background, lpips_model,
-                cfg.train.periodic_test_views, cfg.data.psnr_per_channel, evaluate_decoded_fn)
-            del decoded_model, bitstream
+            periodic_test_metrics, _, decompressed_model, bitstream = evaluate(
+                model, test_cameras[:cfg.train.periodic_test_views], pipe, background, lpips_model, cfg.data, evaluate_views_fn)
+            del decompressed_model, bitstream
             torch.cuda.empty_cache()
-            periodic_test_metrics["lpips_net"] = cfg.data.lpips_net
             save_json_line(metrics_path, {"iteration": iteration, **periodic_test_metrics})
 
     torch.cuda.synchronize(device)
     if previous_train_seconds is not None:
         model.train_seconds = previous_train_seconds + time.perf_counter() - train_start
     model.save_checkpoint(checkpoint_dir / "final.pt", end_iteration)
-    results, per_view, decoded_model, bitstream = evaluate(
-        model, test_cameras, pipe, background, lpips_model,
-        None, cfg.data.psnr_per_channel, evaluate_decoded_fn)
+    results, per_view, decompressed_model, bitstream = evaluate(
+        model, test_cameras, pipe, background, lpips_model, cfg.data, evaluate_views_fn)
     if model.train_seconds is not None:
         results["train_seconds"] = model.train_seconds
     (output / "scene.bin").write_bytes(bitstream)
     del model, bitstream
-    results["lpips_net"] = cfg.data.lpips_net
     save_json_line(metrics_path, {"iteration": end_iteration, **results})
     key = f"ours_{end_iteration}"
     (output / "results.json").write_text(json.dumps({key: results}, indent=2), encoding="utf-8")
     (output / "per_view.json").write_text(json.dumps({key: per_view}, indent=2), encoding="utf-8")
     print(json.dumps({key: results}, indent=2), flush=True)
-    return decoded_model
+    return decompressed_model
 
 
 def main(model_class=CompressedGaussianModel, config_loader=load_config):
     cfg = config_loader(sys.argv[1], sys.argv[2:])
-    decoded_model = train(cfg, model_class, render, evaluate_decoded)
-    decoded_model.save_ply(Path(cfg.data.model_path) / "point_cloud" / "decoded.ply")
+    decompressed_model = train(cfg, model_class, render, evaluate_views)
+    decompressed_model.save_ply(Path(cfg.data.model_path) / "point_cloud" / "decompressed.ply")
 
 
 if __name__ == "__main__":

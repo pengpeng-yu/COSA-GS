@@ -104,11 +104,11 @@ CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.train \
 
 Change `train.lambda_rate` to select a rate-distortion trade-off. Training
 automatically performs final compression, decompression, and evaluation,
-saving `checkpoints/final.pt`, `scene.bin`, `results.json`, and `per_view.json`.
+saving `checkpoints/final.pt`, `scene.bin`, `point_cloud/decompressed.ply`, `results.json`, and `per_view.json`.
 
 ## Evaluation
 
-Compress and evaluate a trained checkpoint:
+Compress a scene from a checkpoint and evaluate the reconstruction:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.compress_and_evaluate \
@@ -119,22 +119,23 @@ CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.compress_and_evaluate \
   --save-images
 ```
 
-To decode and evaluate an integer bitstream:
+To decompress and evaluate an integer bitstream:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python -m scaffold_codec_int.decompress_and_evaluate \
   --config config/codec30k_mipnerf360.yaml \
   --source-path datasets/mipnerf360/bicycle \
   --bitstream outputs/mipnerf360_30k_int/bicycle_lmb0.0006/scene.bin \
-  --output outputs/mipnerf360_30k_int/bicycle_lmb0.0006/decoded_eval \
+  --output outputs/mipnerf360_30k_int/bicycle_lmb0.0006/decompressed_eval \
   --save-images
 ```
 
 Both evaluation scripts run one warmup by default (`--warmup 0` disables it).
-For checkpoint evaluation, each run encodes the model, decodes the bitstream, and
+For checkpoint evaluation, each run compresses the scene, decompresses the bitstream, and
 evaluates the reconstruction. Warmup runs write to numbered subdirectories such
 as `warmup_1/`. The final run writes directly to `--output`.
-For bitstream-only evaluation, decoded symbols and integer anchor coordinates are
+Bitstream-only evaluation renders the same test views without recompressing the scene.
+Entropy-decoded symbols and integer anchor coordinates are
 saved as NumPy arrays in each result directory's `cross_platform_check/`.
 
 ## Acknowledgements
