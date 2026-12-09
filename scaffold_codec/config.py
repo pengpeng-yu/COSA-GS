@@ -88,6 +88,7 @@ class TrainConfig(SimpleConfig):
     periodic_test_views: int | None = None
     offset_mask_prune_iterations: list[int] = field(default_factory=lambda: [35_000])
     preserve_optimizer_after_mask_pruning: list[int] = field(default_factory=lambda: [1])
+    post_prune_attr_lr_final_factor: float = 1.0
     resume: str | None = None
     stop_iteration: int | None = None
 

@@ -1157,6 +1157,14 @@ class CompressedGaussianModel(nn.Module):
         iteration: int,
         rd_iteration: int,
     ):
+        attr_lr_factor = 1.0
+        final_factor = self.train_cfg.post_prune_attr_lr_final_factor
+        if final_factor != 1.0:
+            first_post_prune_step = self.train_cfg.offset_mask_prune_iterations[-1] + 1
+            if iteration > first_post_prune_step:
+                progress = (iteration - first_post_prune_step) / (self.train_cfg.iterations - first_post_prune_step)
+                attr_lr_factor = final_factor ** progress
+
         for group in self.optimizer.param_groups:
             name = group["name"]
             if name in {"codec", "coding_scale", "anchor_latent", "offset_mask"}:
@@ -1167,7 +1175,10 @@ class CompressedGaussianModel(nn.Module):
                     learning_rate *= min(progress, 1.0)
                 group["lr"] = float(learning_rate)
             elif name in self.lr_schedules:
-                group["lr"] = float(self.lr_schedules[name](iteration))
+                learning_rate = self.lr_schedules[name](iteration)
+                if name in {"feat", "offset", "position_scaling", "gaussian_scaling"}:
+                    learning_rate *= attr_lr_factor
+                group["lr"] = float(learning_rate)
 
     @torch.no_grad()
     def apply_offset_mask(
